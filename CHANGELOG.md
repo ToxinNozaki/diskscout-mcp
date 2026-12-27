@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Update checks survive a dropped connection: they are tried three times, and a check made while offline is repeated at the next start.
+- Added a demo video.
+
 ## 0.3.0
 
 Faster, smaller and easier to install.

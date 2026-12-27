@@ -8,6 +8,10 @@
 
 diskscout-mcp is a small [MCP](https://modelcontextprotocol.io) server that scans your drives, shows what is using the space, and clears caches or moves files to the Recycle Bin when you say so. It works with Claude Desktop, Claude Code and any other MCP client. Everything runs on your computer. The server never uploads anything, and only contacts GitHub to look for [updates](#updates).
 
+[![Demo: someone asks why their C drive is full, diskscout scans it, opens the biggest folder on a map, finds 14.2 GB of caches and clears them after a yes](docs/demo.webp)](https://toxinnozaki.github.io/diskscout-mcp/#demo)
+
+*Click it for the version with sound. The folders are made up. The scan is a real one, sped up: 2,166,495 files in 44.7 seconds.*
+
 > **You:** My C drive is almost full. Find out why and help me fix it.
 >
 > **Claude:** C: is 96% full with 18 GB free. The biggest folders are AppData (84 GB), VirtualBox VMs (61 GB) and .gradle (22 GB). 14.2 GB of caches are safe to clear. Want me to start with the browser and npm caches?

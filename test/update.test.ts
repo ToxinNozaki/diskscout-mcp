@@ -15,6 +15,7 @@ const real = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 let home: string;
 let server: http.Server;
 let base: string;
+let drops = 0;
 let release: { version: string; code: string; status?: number };
 const app = (...parts: string[]) => path.join(home, ".diskscout", "app", ...parts);
 const says = (version: string) => `console.log(${JSON.stringify(version)})`;
@@ -30,6 +31,7 @@ before(async () => {
   home = await fs.mkdtemp(path.join(os.tmpdir(), "diskscout-update-"));
   process.env.HOME = process.env.USERPROFILE = home;
   server = http.createServer((req, res) => {
+    if (drops-- > 0) return void req.socket.destroy();
     if (req.url === "/latest") res.writeHead(302, { location: `${base}/tag/v${release.version}` }).end();
     else if (req.url === `/download/v${release.version}/update.json`) res.writeHead(release.status ?? 200).end(JSON.stringify({ "index.js": release.code, "scan.cs": "" }));
     else res.writeHead(404).end();
@@ -65,6 +67,18 @@ test("broken, mislabeled and missing downloads are rejected and leave nothing be
     await assert.rejects(update("1.0.0", base));
     assert.deepEqual(await fs.readdir(app()), ["last-check"]);
   }
+});
+
+test("dropped connections are retried, and being offline does not use up the check", async () => {
+  await nextCheck();
+  release = { version: "1.0.0", code: "" };
+  drops = 2;
+  assert.equal(await update("1.0.0", base), undefined);
+  assert.deepEqual(await fs.readdir(app()), ["last-check"]);
+  await nextCheck();
+  drops = 3;
+  await assert.rejects(update("1.0.0", base));
+  assert.deepEqual(await fs.readdir(app()), []);
 });
 
 test("a good release is installed and used from the next start, unless updates are off", async () => {

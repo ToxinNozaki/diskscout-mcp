@@ -6,6 +6,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, promises as fs, readdirSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { audit, dataDir } from "./store.js";
@@ -34,6 +35,21 @@ export function newerVersion(current: string): string | undefined {
   return newest && isNewer(newest, current) ? pathToFileURL(dataDir("app", newest, "index.js")).href : undefined;
 }
 
+/** Connections drop now and then, so a request gets three attempts. */
+async function request<T>(url: string, init: RequestInit, timeoutMs: number, read: (reply: Response) => T | Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await read(await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) }));
+    } catch (err) {
+      if (attempt === 3) {
+        await fs.rm(dataDir("app", "last-check"), { force: true }); // offline: look again at the next start
+        throw err;
+      }
+      await sleep(attempt * 700);
+    }
+  }
+}
+
 /** Download the latest release if it is newer. Returns its version when one was installed. */
 export async function update(current: string, releases = RELEASES): Promise<string | undefined> {
   const stamp = dataDir("app", "last-check");
@@ -43,13 +59,12 @@ export async function update(current: string, releases = RELEASES): Promise<stri
   await fs.writeFile(stamp, "");
 
   // GitHub answers /latest with a redirect to the newest release, for example .../tag/v1.2.3.
-  const latest = await fetch(`${releases}/latest`, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(15000) });
-  const version = latest.headers.get("location")?.split("/tag/v")[1] ?? "";
+  const version = await request(`${releases}/latest`, { method: "HEAD", redirect: "manual" }, 15000, (r) => r.headers.get("location")?.split("/tag/v")[1] ?? "");
   if (!VERSION_NAME.test(version) || !isNewer(version, current) || downloaded().includes(version)) return undefined;
 
-  const reply = await fetch(`${releases}/download/v${version}/update.json`, { signal: AbortSignal.timeout(120000) });
-  if (!reply.ok) throw new Error(`Download failed with status ${reply.status}`);
-  const files = (await reply.json()) as Record<"index.js" | "scan.cs", string>;
+  const { status, body } = await request(`${releases}/download/v${version}/update.json`, {}, 120000, async (r) => ({ status: r.status, body: await r.text() }));
+  if (status !== 200) throw new Error(`Download failed with status ${status}`);
+  const files = JSON.parse(body) as Record<"index.js" | "scan.cs", string>;
 
   const temp = await fs.mkdtemp(dataDir("app", "download-"));
   try {
