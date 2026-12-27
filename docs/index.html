@@ -279,7 +279,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-bet
 </article>
 <article class="tool" id="tool-clear_cleanup_target">
   <header><h3><code>clear_cleanup_target</code></h3><span class="tag tag-warn">Changes files</span></header>
-  <p>Permanently delete the contents of one clearable target from cleanup_candidates, for example user-temp or npm-cache. The folders are kept, only what is inside is removed. Files in use are skipped. Defaults to a dry run that only reports what would happen. Only ids from cleanup_candidates are accepted.</p>
+  <p>Permanently delete the contents of one clearable target from cleanup_candidates, for example npm-cache. The folders are kept, only what is inside is removed. Files in use are skipped, and a cache that a running program was started from is refused. In temp folders, anything changed in the last 7 days and anything with project or office files is kept. Defaults to a dry run that only reports what would happen. Only ids from cleanup_candidates are accepted.</p>
   <dl class="params">
     <dt><code>id</code> <span class="type">string</span> <span class="def">required</span></dt><dd>Target id from cleanup_candidates, for example user-temp.</dd>
     <dt><code>dry_run</code> <span class="type">boolean</span> <span class="def">default true</span></dt><dd>When true nothing is deleted. Set to false only after the user agreed.</dd>
@@ -380,6 +380,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-bet
         <tr><td>System locations are untouchable</td><td>Drive roots, Windows, Program Files, the Recycle Bin, your profile folder and the standard user folders are refused, along with any folder that contains one.</td></tr>
         <tr><td>Your files are recoverable</td><td><code>move_to_recycle_bin</code> never deletes permanently.</td></tr>
         <tr><td>Permanent deletion is narrow</td><td><code>clear_cleanup_target</code> only accepts built in ids for temp folders and caches, and keeps the folders. Downloads and system files are never clearable.</td></tr>
+        <tr><td>Work in temp folders is kept</td><td>Anything changed in the last 7 days, anything with project or office files or a git repository, and anything a running program uses stays.</td></tr>
         <tr><td>No surprises from links</td><td>Symlinks and junctions are skipped, never followed.</td></tr>
         <tr><td>Everything is logged</td><td>Real changes are appended to <code>~/.diskscout/actions.log</code>.</td></tr>
         <tr><td>Emptying the Recycle Bin is deliberate</td><td><code>empty_recycle_bin</code> is permanent, so it defaults to a dry run and needs <code>dry_run: false</code>.</td></tr>

@@ -158,7 +158,7 @@ Measure well known places that are normally safe to clear: temp folders, browser
 
 ### `clear_cleanup_target`
 
-Permanently delete the contents of one clearable target from cleanup_candidates, for example user-temp or npm-cache. The folders are kept, only what is inside is removed. Files in use are skipped. Defaults to a dry run that only reports what would happen. Only ids from cleanup_candidates are accepted.
+Permanently delete the contents of one clearable target from cleanup_candidates, for example npm-cache. The folders are kept, only what is inside is removed. Files in use are skipped, and a cache that a running program was started from is refused. In temp folders, anything changed in the last 7 days and anything with project or office files is kept. Defaults to a dry run that only reports what would happen. Only ids from cleanup_candidates are accepted.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -286,6 +286,8 @@ Cleanup is where a tool like this can do harm, so the rules are strict and enfor
 | No wildcards, no relative paths | Only exact absolute paths are accepted. |
 | Your files go to the Recycle Bin, not into the void | `move_to_recycle_bin` never deletes permanently. |
 | Permanent deletion is limited to regenerating caches | `clear_cleanup_target` only accepts ids from a built in list (temp folders, caches). It empties contents and keeps the folders. System files and the Downloads folder are never clearable. |
+| Work in temp folders is kept | Every item is checked first. Anything changed in the last 7 days, anything with project or office files or a git repository, and anything a running program uses stays. |
+| Running tools keep working | A cache is refused while a program that was started from it is running. |
 | Links are never followed | Symlinks and junctions are skipped, so a cleanup cannot escape into somewhere else. |
 | Everything is logged | Real changes are appended to `~/.diskscout/actions.log` as JSON lines. |
 | Emptying the Recycle Bin is deliberate | `empty_recycle_bin` is permanent, so it defaults to a dry run and needs `dry_run: false`. |

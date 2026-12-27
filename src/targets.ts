@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { KEEP_DAYS } from "./keep.js";
 
 export type Risk = "safe" | "caution" | "review" | "system";
 
@@ -11,6 +12,8 @@ export interface CleanupTarget {
   /** True when diskscout may empty it itself (contents only, never the folder). */
   clearable: boolean;
   notes: string;
+  /** A shared folder that can also hold real work, so every item in it is checked before it is removed. */
+  mixed?: boolean;
 }
 
 export interface TargetEnv {
@@ -18,6 +21,8 @@ export interface TargetEnv {
   env: NodeJS.ProcessEnv;
   home: string;
 }
+
+const MIXED_NOTE = `Leftovers from installers and apps. Kept: anything changed in the last ${KEEP_DAYS} days, project and office files, and running programs. A dry run shows what would really go.`;
 
 const j = (p: NodeJS.Platform, ...parts: string[]) => (p === "win32" ? path.win32.join(...parts) : path.posix.join(...parts));
 
@@ -49,15 +54,15 @@ export async function buildTargets(t: TargetEnv): Promise<CleanupTarget[]> {
     const sysRoot = env.SystemRoot ?? "C:\\Windows";
     const sysDrive = env.SystemDrive ?? "C:";
 
-    await add({ id: "user-temp", label: "User temp files", paths: [env.TEMP ?? j(platform, local, "Temp")], risk: "safe", clearable: true, notes: "Leftovers from installers and apps. Files in use are skipped automatically." });
-    await add({ id: "windows-temp", label: "Windows temp files", paths: [j(platform, sysRoot, "Temp")], risk: "safe", clearable: true, notes: "System temp folder. Some files need admin rights and will be skipped." });
+    await add({ id: "user-temp", label: "User temp files", paths: [env.TEMP ?? j(platform, local, "Temp")], risk: "caution", clearable: true, mixed: true, notes: MIXED_NOTE });
+    await add({ id: "windows-temp", label: "Windows temp files", paths: [j(platform, sysRoot, "Temp")], risk: "caution", clearable: true, mixed: true, notes: `${MIXED_NOTE} Some files need admin rights and will be skipped.` });
     await add({ id: "windows-update-download", label: "Windows Update download cache", paths: [j(platform, sysRoot, "SoftwareDistribution", "Download")], risk: "safe", clearable: true, notes: "Already installed update files. Needs admin rights. Settings > System > Storage > Temporary files does the same job." });
     await add({ id: "crash-dumps", label: "Crash dumps", paths: [j(platform, local, "CrashDumps"), j(platform, sysRoot, "Minidump")], risk: "safe", clearable: true, notes: "Only useful for debugging crashes." });
     await add({ id: "error-reports", label: "Windows error reports", paths: [j(platform, local, "Microsoft", "Windows", "WER")], risk: "safe", clearable: true, notes: "Reports about past crashes. Only useful for debugging." });
     await add({ id: "gpu-shader-cache", label: "Graphics shader caches", paths: [j(platform, local, "D3DSCache"), j(platform, local, "NVIDIA", "DXCache"), j(platform, local, "NVIDIA", "GLCache"), j(platform, local, "AMD", "DxCache")], risk: "safe", clearable: true, notes: "Rebuilt by games and apps. The first launch afterwards may stutter a little." });
     await add({ id: "windows-old", label: "Previous Windows installation", paths: [j(platform, sysDrive + "\\", "Windows.old")], risk: "caution", clearable: false, notes: "Remove it through Settings > System > Storage > Temporary files > Previous Windows installation. Do not delete by hand." });
 
-    await add({ id: "npm-cache", label: "npm cache", paths: [j(platform, local, "npm-cache"), j(platform, roaming, "npm-cache")], risk: "safe", clearable: true, notes: "Re-downloaded on demand." });
+    await add({ id: "npm-cache", label: "npm cache", paths: [local, roaming].flatMap((d) => ["_cacache", "_logs"].map((s) => j(platform, d, "npm-cache", s))), risk: "safe", clearable: true, notes: "Re-downloaded on demand. Tools installed by npx are kept." });
     await add({ id: "pip-cache", label: "pip cache", paths: [j(platform, local, "pip", "Cache")], risk: "safe", clearable: true, notes: "Re-downloaded on demand." });
     await add({ id: "yarn-cache", label: "Yarn cache", paths: [j(platform, local, "Yarn", "Cache")], risk: "safe", clearable: true, notes: "Re-downloaded on demand." });
     await add({ id: "pnpm-store", label: "pnpm store", paths: [j(platform, local, "pnpm", "store")], risk: "caution", clearable: true, notes: "Re-downloaded on demand. Installed projects keep working, new installs need internet." });

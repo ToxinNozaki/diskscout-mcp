@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
+import { reasonToKeep, runningPrograms } from "./keep.js";
 import { measure } from "./scanner.js";
 import { audit, store } from "./store.js";
 import type { CleanupTarget } from "./targets.js";
@@ -65,16 +66,27 @@ export interface ClearReport {
   before: number;
   after: number;
   freed: number;
+  /** Bytes in the items that are, or would be, removed. */
+  removable: number;
+  kept: { path: string; reason: string }[];
   itemsRemoved: number;
   itemsFailed: number;
   skipped: string[];
 }
 
-/** Empty the contents of a cleanup target. The folders themselves are kept. */
+/** Run `work` for every item, 16 at a time. */
+async function each<T>(items: T[], work: (item: T) => Promise<void>): Promise<void> {
+  const queue = items.values();
+  await Promise.all(Array.from({ length: 16 }, async () => { for (const item of queue) await work(item); }));
+}
+
+/** Empty the contents of a cleanup target. The folders themselves are kept, and so is anything that may still be needed. */
 export async function clearTarget(target: CleanupTarget, dryRun: boolean): Promise<ClearReport> {
   const skipped: string[] = [];
   const folders: string[] = [];
   const items: string[] = [];
+  const kept: ClearReport["kept"] = [];
+  const usedBy = await runningPrograms();
   for (const dir of target.paths) {
     const allowed = await checkRealPath(dir);
     if (!allowed.ok) {
@@ -83,8 +95,21 @@ export async function clearTarget(target: CleanupTarget, dryRun: boolean): Promi
     }
     try {
       if (!(await fs.lstat(dir)).isDirectory()) throw new Error();
-      items.push(...(await fs.readdir(dir)).map((name) => path.join(dir, name)));
+      const real = await realpath(dir);
+      const program = !target.mixed && (usedBy(dir) ?? usedBy(real));
+      if (program) {
+        skipped.push(`${dir} (in use by ${program}, close it first)`);
+        continue;
+      }
+      const names = await fs.readdir(dir);
       folders.push(dir);
+      await each(names, async (name) => {
+        const item = path.join(dir, name);
+        const user = target.mixed && (usedBy(item) ?? usedBy(path.join(real, name)));
+        const reason = user ? `in use by ${user}` : target.mixed ? await reasonToKeep(item) : undefined;
+        if (reason) kept.push({ path: item, reason });
+        else items.push(item);
+      });
     } catch {
       skipped.push(`${dir} (not a readable folder)`);
     }
@@ -92,21 +117,17 @@ export async function clearTarget(target: CleanupTarget, dryRun: boolean): Promi
 
   const total = (sizes: Map<string, { size: number }>): number => [...sizes.values()].reduce((s, m) => s + m.size, 0);
   const before = total(await measure(folders));
-  const report: ClearReport = { targetId: target.id, dryRun, before, after: before, freed: 0, itemsRemoved: items.length, itemsFailed: 0, skipped };
+  const removable = kept.length ? total(await measure(items)) : before;
+  const report: ClearReport = { targetId: target.id, dryRun, before, after: before, freed: 0, removable, kept, itemsRemoved: items.length, itemsFailed: 0, skipped };
   if (dryRun) return report;
 
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: 16 }, async () => {
-      while (next < items.length) {
-        try {
-          await fs.rm(items[next++], { recursive: true, force: true, maxRetries: 1, retryDelay: 100 });
-        } catch {
-          report.itemsFailed++;
-        }
-      }
-    })
-  );
+  await each(items, async (item) => {
+    try {
+      await fs.rm(item, { recursive: true, force: true, maxRetries: 1, retryDelay: 100 });
+    } catch {
+      report.itemsFailed++;
+    }
+  });
   report.itemsRemoved -= report.itemsFailed;
 
   const left = await measure(folders);

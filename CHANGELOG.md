@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2
+
+Safer cleanup. Please update.
+
+- Clearing a temp folder now checks every item in it. Anything changed in the last 7 days, anything with project or office files or a git repository, and anything a running program uses is kept. Before, only files that were open at that moment were left alone.
+- A cache is refused while a program that was started from it is running, for example a tool started with `uvx`.
+- `npm-cache` only clears downloads. Tools installed by `npx` are kept.
+- The dry run shows what would really be removed, and what is kept and why. Temp folders are now marked `caution`.
+
 ## 0.3.1
 
 - Update checks survive a dropped connection: they are tried three times, and a check made while offline is repeated at the next start.

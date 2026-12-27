@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { formatBytes, mb, pct } from "./format.js";
 import { TOP_FILES_LIMIT, findNode, isWithin, measure, type DirNode, type Scan } from "./scanner.js";
+import { KEEP_DAYS } from "./keep.js";
 import { buildTargets } from "./targets.js";
 import { checkRealPath, clearTarget, sendToRecycleBin } from "./ops.js";
 import { extraTools } from "./extra-tools.js";
@@ -206,7 +207,7 @@ const baseTools: ToolDef[] = [
       const rows = sized.filter((r) => r.size_bytes >= minBytes).sort((a, b) => b.size_bytes - a.size_bytes);
       const clearableTotal = rows.filter((r) => r.clearable).reduce((s, r) => s + r.size_bytes, 0);
       const text = rows.length
-        ? rows.map((r) => `${r.size.padStart(9)}  [${r.risk}${r.clearable ? ", clearable" : ""}]  ${r.id}: ${r.label}\n           ${r.notes}`).join("\n") + `\nClearable total: ${formatBytes(clearableTotal)}`
+        ? rows.map((r) => `${r.size.padStart(9)}  [${r.risk}${r.clearable ? ", clearable" : ""}]  ${r.id}: ${r.label}\n           ${r.notes}`).join("\n") + `\nClearable total: up to ${formatBytes(clearableTotal)}`
         : "Nothing above the size threshold.";
       return ok(text, { targets: rows, clearable_total_bytes: clearableTotal });
     },
@@ -215,7 +216,7 @@ const baseTools: ToolDef[] = [
     name: "clear_cleanup_target",
     title: "Clear a cleanup target",
     description:
-      "Permanently delete the contents of one clearable target from cleanup_candidates, for example user-temp or npm-cache. The folders are kept, only what is inside is removed. Files in use are skipped. Defaults to a dry run that only reports what would happen. Only ids from cleanup_candidates are accepted.",
+      `Permanently delete the contents of one clearable target from cleanup_candidates, for example npm-cache. The folders are kept, only what is inside is removed. Files in use are skipped, and a cache that a running program was started from is refused. In temp folders, anything changed in the last ${KEEP_DAYS} days and anything with project or office files is kept. Defaults to a dry run that only reports what would happen. Only ids from cleanup_candidates are accepted.`,
     inputSchema: {
       id: z.string().describe("Target id from cleanup_candidates, for example user-temp."),
       dry_run: z.boolean().default(true).describe("When true nothing is deleted. Set to false only after the user agreed."),
@@ -228,10 +229,14 @@ const baseTools: ToolDef[] = [
       if (!target) return fail(`Unknown target "${id}". Run cleanup_candidates to see valid ids.`);
       if (!target.clearable) return fail(`${id} cannot be cleared automatically. ${target.notes}`);
       const report = await clearTarget(target, dry_run);
-      const text = dry_run
-        ? `Dry run for ${id}: ${formatBytes(report.before)} across ${report.itemsRemoved} top level items would be deleted. Nothing was changed. Run again with dry_run false to delete.`
+      const text = !report.itemsRemoved && !report.itemsFailed
+        ? `Nothing to clear in ${id}. Nothing was changed.`
+        : dry_run
+        ? `Dry run for ${id}: ${formatBytes(report.removable)} across ${report.itemsRemoved} top level items would be deleted. Nothing was changed. Run again with dry_run false to delete.`
         : `Cleared ${id}: freed ${formatBytes(report.freed)} (${formatBytes(report.before)} to ${formatBytes(report.after)}). ${report.itemsFailed} item(s) were in use or protected and were left alone.`;
-      return ok(text + (report.skipped.length ? `\nSkipped: ${report.skipped.join("; ")}` : ""), { ...report });
+      const why = Map.groupBy(report.kept, (k) => k.reason.replace(/^in use by .*/, "in use by a running program"));
+      const keptText = [...why].map(([reason, items]) => `\n  ${items.length} ${reason}, for example ${items.slice(0, 3).map((k) => path.basename(k.path)).join(", ")}`).join("");
+      return ok(text + (keptText && `\nKept ${report.kept.length} items:${keptText}`) + (report.skipped.length ? `\nSkipped: ${report.skipped.join("; ")}` : ""), { ...report, kept: report.kept.slice(0, 200), kept_count: report.kept.length });
     },
   },
   {
