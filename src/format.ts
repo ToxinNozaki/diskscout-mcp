@@ -17,10 +17,6 @@ export function mb(n: number): number {
   return n * 1024 * 1024;
 }
 
-export function gb(n: number): number {
-  return n * 1024 * 1024 * 1024;
-}
-
 export function pct(part: number, whole: number): number {
   if (!whole) return 0;
   return Math.round((part / whole) * 1000) / 10;

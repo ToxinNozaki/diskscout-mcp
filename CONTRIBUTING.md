@@ -19,6 +19,16 @@ npm test
 4. **Add cleanup targets in `src/targets.ts`** with an honest risk level: `safe` (regenerates silently), `caution` (regenerates but costs time or bandwidth), `review` (user data, never auto cleared), `system` (managed by the OS).
 5. Keep the README, the site and the tool descriptions saying the same thing. If a feature changes, update all three in the same pull request.
 
+## Releasing
+
+Every installed copy updates itself to the newest release, so only release what is tested.
+
+1. Raise `version` in `package.json` and add a section to the top of `CHANGELOG.md`.
+2. Run `npm install` and `npm test`, commit, and push to `main`.
+3. Push a tag with the same version, for example `git tag v0.3.1 && git push origin v0.3.1`.
+
+GitHub Actions tests it again, builds the install files and publishes the release.
+
 ## Testing on Windows
 
 CI runs on Windows and Linux. The Recycle Bin path uses PowerShell, so if you touch `src/ops.ts` please try it on a real Windows machine with a throwaway file and mention that in the pull request.

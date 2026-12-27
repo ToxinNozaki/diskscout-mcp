@@ -22,7 +22,7 @@ before(async () => {
   await fs.utimes(path.join(root, "big", "old.zip"), old, old);
 
   client = new Client({ name: "test", version: "0.0.0" });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(import.meta.dirname, "..", "src", "index.js")] }));
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [path.join(import.meta.dirname, "..", "..", "dist", "src", "index.js")], env: { ...process.env, DISKSCOUT_CACHE: "off", DISKSCOUT_UPDATE: "off" } as Record<string, string> }));
 });
 
 after(async () => {
@@ -33,8 +33,8 @@ after(async () => {
 test("lists all tools with annotations", async () => {
   const { tools } = await client.listTools();
   const names = tools.map((t) => t.name).sort();
-  assert.equal(names.length, 15);
-  for (const n of ["scan_folder", "top_folders", "top_files", "find_duplicates", "find_dev_artifacts", "find_folders", "save_snapshot", "compare_snapshot", "recycle_bin_info", "empty_recycle_bin", "scan_status", "cleanup_candidates", "clear_cleanup_target", "move_to_recycle_bin", "list_drives"]) assert.ok(names.includes(n), `missing ${n}`);
+  assert.equal(names.length, 16);
+  for (const n of ["scan_folder", "top_folders", "top_files", "find_duplicates", "find_dev_artifacts", "find_folders", "create_report", "save_snapshot", "compare_snapshot", "recycle_bin_info", "empty_recycle_bin", "scan_status", "cleanup_candidates", "clear_cleanup_target", "move_to_recycle_bin", "list_drives"]) assert.ok(names.includes(n), `missing ${n}`);
   const rb = tools.find((t) => t.name === "move_to_recycle_bin")!;
   assert.equal(rb.annotations?.destructiveHint, true);
   assert.equal(tools.find((t) => t.name === "top_folders")!.annotations?.readOnlyHint, true);

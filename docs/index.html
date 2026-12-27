@@ -146,10 +146,11 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-bet
       <h1>Find out what is filling your drive, and fix it.</h1>
       <p class="lead">diskscout-mcp lets your AI assistant scan drives, rank the biggest folders and files, and clear safe-to-delete caches. You approve every change.</p>
       <div class="cta">
-        <a class="btn primary" href="#install">Install</a>
+        <a class="btn primary" href="https://github.com/ToxinNozaki/diskscout-mcp/releases/latest/download/diskscout-mcp.mcpb">Download for Claude Desktop</a>
+        <a class="btn" href="#install">Other ways to install</a>
         <a class="btn" href="https://github.com/ToxinNozaki/diskscout-mcp">View on GitHub</a>
       </div>
-      <div class="install-line"><code id="cmd">git clone https://github.com/ToxinNozaki/diskscout-mcp.git &amp;&amp; cd diskscout-mcp &amp;&amp; npm install</code><button class="copy" data-copy-target="cmd" type="button">Copy</button></div>
+      <div class="install-line"><code id="cmd">claude mcp add --scope user diskscout -- npx -y https://github.com/ToxinNozaki/diskscout-mcp/releases/latest/download/diskscout-mcp.tgz</code><button class="copy" data-copy-target="cmd" type="button">Copy</button></div>
     </div>
     <div>
       <div class="treemap" role="img" aria-label="Example treemap of a full drive: AppData, Virtual machines, Gradle caches, Downloads, Steam, Node modules and Other">
@@ -171,7 +172,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-bet
     <h2>How it works</h2>
     <p class="sub">Disk analyzers are built for people to look at. This one is built for an assistant to call, so you can just ask.</p>
     <div class="grid3">
-      <div class="card"><h3>Scan once, ask anything</h3><p>A parallel scanner measures a folder or whole drive and keeps the result in memory. Follow up questions are instant.</p></div>
+      <div class="card"><h3>Scan once, ask anything</h3><p>A parallel scanner measures a folder or whole drive and remembers the result. Follow up questions are instant, even after a restart.</p></div>
       <div class="card"><h3>Real numbers</h3><p>Biggest folders with their share of the total, biggest files, and filters for file type, age and size. No guessing.</p></div>
       <div class="card"><h3>Cleanup with guard rails</h3><p>Known cache locations come with risk levels. Every change is a dry run first, and protected locations are refused in code.</p></div>
     </div>
@@ -189,31 +190,27 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-bet
 <section id="install">
   <div class="wrap">
     <h2>Install</h2>
-    <p class="sub">Requires <a href="https://nodejs.org">Node.js 22 or newer</a>. Windows, macOS and Linux.</p>
+    <p class="sub">Pick the one that matches your app. Windows, macOS and Linux.</p>
     <div class="steps">
       <div class="step"><div class="num">1</div><div>
-        <h3>Get the code</h3>
-<pre><code>git clone https://github.com/ToxinNozaki/diskscout-mcp.git
-cd diskscout-mcp
-npm install</code></pre>
-        <p class="caption">npm install also builds the server. Run <code>npm test</code> if you want to verify it.</p>
+        <h3>Claude Desktop</h3>
+        <p style="margin:0">Download <a href="https://github.com/ToxinNozaki/diskscout-mcp/releases/latest/download/diskscout-mcp.mcpb">diskscout-mcp.mcpb</a>, double click it and choose Install. Nothing else is needed.</p>
       </div></div>
       <div class="step"><div class="num">2</div><div>
-        <h3>Register it with your client</h3>
+        <h3>Or Claude Code and other clients</h3>
         <div class="tabs">
-          <div><h4>Claude Desktop</h4>
+          <div><h4>Claude Code</h4>
+<pre><code>claude mcp add --scope user diskscout -- npx -y https://github.com/ToxinNozaki/diskscout-mcp/releases/latest/download/diskscout-mcp.tgz</code></pre>
+          <p class="caption">Needs <a href="https://nodejs.org">Node.js 22 or newer</a>.</p></div>
+          <div><h4>Other MCP clients</h4>
 <pre><code>{
   "mcpServers": {
     "diskscout": {
-      "command": "node",
-      "args": ["C:\\path\\to\\diskscout-mcp\\dist\\src\\index.js"]
+      "command": "npx",
+      "args": ["-y", "https://github.com/ToxinNozaki/diskscout-mcp/releases/latest/download/diskscout-mcp.tgz"]
     }
   }
-}</code></pre>
-          <p class="caption">Add to <code>%APPDATA%\Claude\claude_desktop_config.json</code> and restart.</p></div>
-          <div><h4>Claude Code</h4>
-<pre><code>claude mcp add diskscout -- node C:\path\to\diskscout-mcp\dist\src\index.js</code></pre>
-          <p class="caption">Other clients: run <code>node dist/src/index.js</code>. It speaks MCP over stdio.</p></div>
+}</code></pre></div>
         </div>
       </div></div>
       <div class="step"><div class="num">3</div><div>
@@ -227,7 +224,7 @@ npm install</code></pre>
 <section id="tools">
   <div class="wrap">
     <h2>Tools</h2>
-    <p class="sub"><!-- tool-count:start -->15<!-- tool-count:end --> tools. This reference is generated from the code, so it always matches the server.</p>
+    <p class="sub"><!-- tool-count:start -->16<!-- tool-count:end --> tools. This reference is generated from the code, so it always matches the server.</p>
 <!-- tools:start -->
 <article class="tool" id="tool-list_drives">
   <header><h3><code>list_drives</code></h3><span class="tag tag-ok">Read only</span></header>
@@ -235,12 +232,12 @@ npm install</code></pre>
 </article>
 <article class="tool" id="tool-scan_folder">
   <header><h3><code>scan_folder</code></h3><span class="tag tag-ok">Read only</span></header>
-  <p>Scan a folder or whole drive and remember the result so other tools answer instantly. Large drives can take a few minutes. The call waits up to wait_seconds, then reports progress. Call it again with the same path to keep waiting or to read the result. Read only.</p>
+  <p>Scan a folder or whole drive and show what is biggest in it. The result is remembered, so the other tools answer instantly. A whole drive usually takes under a minute on an SSD. The call waits up to wait_seconds, then reports progress. Call it again with the same path to keep waiting. A scan from the last hour is reused. Read only.</p>
   <dl class="params">
     <dt><code>path</code> <span class="type">string</span> <span class="def">required</span></dt><dd>Folder or drive to scan, for example C:\ or C:\Users\me\AppData. Use ~ for the home folder.</dd>
     <dt><code>wait_seconds</code> <span class="type">integer</span> <span class="def">default 30</span></dt><dd>How long to wait for the scan before returning progress. 0 starts the scan and returns immediately.</dd>
-    <dt><code>rescan</code> <span class="type">boolean</span> <span class="def">default false</span></dt><dd>Ignore saved results and scan again.</dd>
-    <dt><code>engine</code> <span class="type">string</span> <span class="def">default "auto"</span></dt><dd>Scan engine. auto picks the fastest one that works (robocopy on Windows). Use node to compare or if results look wrong.</dd>
+    <dt><code>rescan</code> <span class="type">boolean</span> <span class="def">default false</span></dt><dd>Scan again even if there is a recent result.</dd>
+    <dt><code>engine</code> <span class="type">string</span> <span class="def">default "auto"</span></dt><dd>auto picks the fastest engine that works. Use node to double check if results look wrong.</dd>
   </dl>
 </article>
 <article class="tool" id="tool-top_folders">
@@ -289,7 +286,7 @@ npm install</code></pre>
 </article>
 <article class="tool" id="tool-find_dev_artifacts">
   <header><h3><code>find_dev_artifacts</code></h3><span class="tag tag-ok">Read only</span></header>
-  <p>Find folders that projects can rebuild: node_modules, Python virtual environments and caches, Gradle, Next.js and similar build caches. Shows size, how long since each was touched and how to restore it. Needs a finished scan. Read only. To remove one, use move_to_recycle_bin.</p>
+  <p>Find folders that projects can rebuild: node_modules, Python virtual environments and caches, Rust target folders, Gradle, Next.js and similar build caches. Folders that belong to installed programs are left out. Shows size, how long since each was touched and how to restore it. Needs a finished scan. Read only. To remove one, use move_to_recycle_bin.</p>
   <dl class="params">
     <dt><code>path</code> <span class="type">string</span> <span class="def">optional</span></dt><dd>Limit to this folder. Defaults to the most recent scan.</dd>
     <dt><code>min_size_mb</code> <span class="type">number</span> <span class="def">default 50</span></dt><dd>Hide folders smaller than this many MB.</dd>
@@ -310,7 +307,7 @@ npm install</code></pre>
 </article>
 <article class="tool" id="tool-find_duplicates">
   <header><h3><code>find_duplicates</code></h3><span class="tag tag-ok">Read only</span></header>
-  <p>Find identical large files among the biggest files of a scan. Files are grouped by size, then compared by content hash, so this reads file contents. Needs a finished scan. Stops after about 40 seconds and says so. Read only. Review the groups before removing any copy.</p>
+  <p>Find identical large files among the biggest files of a scan. Files are grouped by size, then compared by content hash, so this reads file contents. Needs a finished scan. Windows and program folders are left out, and online only cloud files are skipped so nothing gets downloaded. Stops after about 40 seconds and says so. Read only. Review the groups before removing any copy.</p>
   <dl class="params">
     <dt><code>path</code> <span class="type">string</span> <span class="def">optional</span></dt><dd>Limit to this folder. Defaults to the most recent scan.</dd>
     <dt><code>min_size_mb</code> <span class="type">number</span> <span class="def">default 10</span></dt><dd>Ignore files smaller than this many MB.</dd>
@@ -332,6 +329,13 @@ npm install</code></pre>
     <dt><code>name</code> <span class="type">string</span> <span class="def">optional</span></dt><dd>Snapshot name. Leave out to list snapshots.</dd>
     <dt><code>min_change_mb</code> <span class="type">number</span> <span class="def">default 50</span></dt><dd>Hide changes smaller than this many MB.</dd>
     <dt><code>limit</code> <span class="type">integer</span> <span class="def">default 20</span></dt><dd>Maximum rows per direction.</dd>
+  </dl>
+</article>
+<article class="tool" id="tool-create_report">
+  <header><h3><code>create_report</code></h3><span class="tag tag-ok">Read only</span></header>
+  <p>Turn a finished scan into a web page with a clickable map of what uses the space, plus the largest files. Saved in ~/.diskscout/reports as one offline HTML file that the user can open in any browser. It contains folder and file names, so tell the user to check it before sharing.</p>
+  <dl class="params">
+    <dt><code>path</code> <span class="type">string</span> <span class="def">optional</span></dt><dd>Scanned folder to show. Defaults to the most recent scan.</dd>
   </dl>
 </article>
 <article class="tool" id="tool-recycle_bin_info">
@@ -380,12 +384,12 @@ npm install</code></pre>
   <div class="wrap">
     <h2>FAQ</h2>
     <details><summary>Why not just use WinDirStat, WizTree or Folder Size?</summary><p>Use them if you like looking at a screen. This project exists so an assistant can answer "why is my drive full" and run the cleanup with you, without clicking through a GUI. They complement each other.</p></details>
-    <details><summary>Why does a OneDrive folder look huge?</summary><p>Online only files report their full size but take almost no local space. Scans use logical file sizes, so cloud placeholders can inflate a folder compared with space actually used on disk.</p></details>
+    <details><summary>Why does a OneDrive folder look huge?</summary><p>Online only files report their full size but take almost no local space. Scans count them separately, so you can see how much of a folder is really on your disk.</p></details>
     <details><summary>Why are some items listed as unreadable?</summary><p>The scan runs with your user permissions. Protected system folders are counted as unreadable and their size is not included. Run your MCP client as administrator if you need them.</p></details>
     <details><summary>Does moving files to the Recycle Bin free space?</summary><p>Only after you empty it. Windows may also delete items larger than the bin's limit permanently, so the dry run shows sizes first.</p></details>
     <details><summary>Does it read my files?</summary><p>Only the duplicate finder opens files, to compare their contents. Everything else uses names, sizes and modified dates.</p></details>
-    <details><summary>How fast is a full drive scan?</summary><p>On Windows it uses robocopy in list mode, which reads sizes from directory listings without opening files, split across folders and run in parallel. It falls back to a standard engine if anything looks wrong. Each scan reports its engine and files per second. The scan runs in the background and reports progress, so your assistant can wait and check back.</p></details>
-    <details><summary>Why is the folder count sometimes a little different between engines?</summary><p>The fast Windows engine does not list empty folders. File counts and sizes match the standard engine.</p></details>
+    <details><summary>Does it update itself?</summary><p>Yes. It looks for a new GitHub release when it starts, at most every 6 hours, downloads it in the background and uses it from the next start. Set the environment variable <code>DISKSCOUT_UPDATE=off</code> to turn that off.</p></details>
+    <details><summary>How fast is a full drive scan?</summary><p>A C: drive with 2.2 million files took 45 seconds on a Windows 11 PC with an NVMe SSD. Slower drives take longer. It runs in the background and reports progress, so your assistant can check back.</p></details>
   </div>
 </section>
 </main>

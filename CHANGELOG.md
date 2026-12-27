@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0
+
+Faster, smaller and easier to install.
+
+- New Windows scan engine that reads folder listings directly. It replaces the robocopy engine, uses far less memory and leaves no temporary log files behind.
+- One click install for Claude Desktop (`.mcpb`) and a one line install for other clients. The server is now a single bundled file with no runtime dependencies.
+- Automatic updates from GitHub releases. Set `DISKSCOUT_UPDATE=off` to turn them off.
+- New tool `create_report`: a clickable treemap as one offline web page.
+- Scans are saved and keep working after a restart. Set `DISKSCOUT_CACHE=off` to turn that off.
+- `scan_folder` lists the biggest folders and files right away, and reuses a scan only if it is less than an hour old.
+- Online only cloud files are counted separately.
+- Results stay right after a cleanup without a rescan.
+- New cleanup targets: Firefox, graphics shader caches, error reports, pnpm, uv, Go, Playwright, AI models, Docker and WSL disks.
+- Fixed: `find_duplicates` could make OneDrive download online only files, and reported hard links as wasted space.
+- `find_dev_artifacts` also finds Rust `target` folders.
+- `find_duplicates` leaves out Windows and program folders, whose files must stay where they are.
+- Fixed: `find_dev_artifacts` listed folders that belong to installed programs, which must not be removed.
+- Fixed: short names such as `PROGRA~1`, device paths and system folders on other drives could get past the protected folder check.
+- Removed: `engine: "robocopy"`, and the `scan_id` and `files_per_second` fields.
+
 ## 0.2.0
 
 Speed and eight new tools.

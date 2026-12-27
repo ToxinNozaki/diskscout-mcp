@@ -1,33 +1,30 @@
 #!/usr/bin/env node
 import "./boot.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { readFileSync } from "node:fs";
-import { tools } from "./tools.js";
+import { newerVersion, update, updatesOn } from "./update.js";
 
-const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string };
-const VERSION = pkg.version;
+/** Filled in from package.json by scripts/build.mjs. */
+declare const VERSION: string;
 
-const server = new McpServer({ name: "diskscout-mcp", version: VERSION });
-
-for (const t of tools) {
-  server.registerTool(
-    t.name,
-    {
-      title: t.title,
-      description: t.description,
-      inputSchema: t.inputSchema,
-      annotations: { readOnlyHint: t.readOnly, destructiveHint: t.destructive, idempotentHint: t.readOnly, openWorldHint: false },
-    },
-    async (args: unknown) => {
-      try {
-        return await t.handler(args);
-      } catch (err) {
-        return { content: [{ type: "text" as const, text: `Error: ${(err as Error).message}` }], isError: true };
-      }
+async function main(): Promise<void> {
+  if (process.argv.includes("--version")) return console.log(VERSION);
+  const newer = updatesOn() ? newerVersion(VERSION) : undefined;
+  if (newer) {
+    try {
+      await import(newer);
+      return;
+    } catch (err) {
+      console.error(`The downloaded update could not start, using ${VERSION}: ${(err as Error).message}`);
     }
-  );
+  }
+  const { startServer } = await import("./server.js");
+  await startServer(VERSION);
+  if (!updatesOn()) return;
+  try {
+    const version = await update(VERSION);
+    if (version) console.error(`diskscout-mcp ${version} was downloaded and will be used from the next start.`);
+  } catch (err) {
+    console.error(`Could not check for updates: ${(err as Error).message}`);
+  }
 }
 
-await server.connect(new StdioServerTransport());
-console.error(`diskscout-mcp ${VERSION} ready on stdio`);
+await main();

@@ -2,8 +2,8 @@
 // Run `npm run docs` after changing anything in src/tools.ts. CI runs `npm run docs:check`.
 import { readFileSync, writeFileSync } from "node:fs";
 import { z } from "zod";
-import { tools } from "../dist/src/tools.js";
-import { TOP_FILES_LIMIT } from "../dist/src/scanner.js";
+import { tools } from "../.test/src/tools.js";
+import { TOP_FILES_LIMIT } from "../.test/src/scanner.js";
 
 const check = process.argv.includes("--check");
 

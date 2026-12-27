@@ -1,72 +1,86 @@
 # diskscout-mcp
 
 [![CI](https://github.com/ToxinNozaki/diskscout-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/ToxinNozaki/diskscout-mcp/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ToxinNozaki/diskscout-mcp)](https://github.com/ToxinNozaki/diskscout-mcp/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen.svg)](package.json)
 
-**An MCP server that lets an AI assistant find out what is eating your disk space, and clean it up safely.**
+**Ask your AI assistant "why is my drive full?" and get a real answer, then clean it up together, safely.**
 
-Ask Claude "why is my C drive full?" and get real numbers: which folders are biggest, which single files are huge and untouched for a year, and which caches can be cleared without risk. Works with Claude Desktop, Claude Code and any other MCP client. Windows first, with macOS and Linux supported for scanning.
-
-Site: https://toxinnozaki.github.io/diskscout-mcp
-
-## Why this exists
-
-Disk analyzers like WinDirStat, WizTree and Folder Size are great when you are the one looking at the screen. They are not something an assistant can drive. `diskscout-mcp` gives the assistant the same core answers as structured tool calls, plus a small and heavily guarded set of cleanup actions, so you can say "help me free 50 GB" and stay in the loop for every decision.
-
-## What it does
-
-- **Scans fast.** On Windows it reads sizes straight from directory listings instead of opening every file, and falls back to a standard engine if anything looks off. Results stay in memory, so follow up questions are instant.
-- **Ranks** the biggest folders and files, with filters for file type, age and size.
-- **Finds the usual suspects:** rebuildable developer folders (`node_modules`, virtual environments, build caches), duplicate large files, and anything by folder name.
-- **Tracks change over time:** save a snapshot, scan again later, and see which folders grew.
-- **Knows where junk lives:** temp folders, browser caches, package manager caches, crash dumps, and similar. Each has a risk level.
-- **Cleans conservatively:** every change defaults to a dry run, protected locations are refused, and every real change is logged.
-
-It currently exposes <!-- tool-count:start -->15<!-- tool-count:end --> tools, listed below.
-
-## Example (illustrative)
+diskscout-mcp is a small [MCP](https://modelcontextprotocol.io) server that scans your drives, shows what is using the space, and clears caches or moves files to the Recycle Bin when you say so. It works with Claude Desktop, Claude Code and any other MCP client. Everything runs on your computer. The server never uploads anything, and only contacts GitHub to look for [updates](#updates).
 
 > **You:** My C drive is almost full. Find out why and help me fix it.
 >
-> **Claude:** *(calls `list_drives`, `scan_folder`, `top_folders`, `cleanup_candidates`)*
-> C: is 96% full with 18 GB free. The biggest folders are `Users\you\AppData` (84 GB), `Users\you\VirtualBox VMs` (61 GB) and `Users\you\.gradle` (22 GB). I also found 14.2 GB of caches that are safe to clear. Want me to start with the browser and npm caches?
+> **Claude:** C: is 96% full with 18 GB free. The biggest folders are AppData (84 GB), VirtualBox VMs (61 GB) and .gradle (22 GB). 14.2 GB of caches are safe to clear. Want me to start with the browser and npm caches?
 
-## Quick start
+*(Example conversation with made up numbers.)*
 
-You need [Node.js 22 or newer](https://nodejs.org).
+## Install
+
+### Claude Desktop: one click
+
+1. Download [**diskscout-mcp.mcpb**](https://github.com/ToxinNozaki/diskscout-mcp/releases/latest/download/diskscout-mcp.mcpb).
+2. Double click it, or drag it into Claude Desktop under **Settings > Extensions**.
+3. Click **Install**.
+
+You do not need Node.js or a terminal for this.
+
+### Claude Code: one command
+
+Needs [Node.js 22 or newer](https://nodejs.org).
 
 ```bash
-git clone https://github.com/ToxinNozaki/diskscout-mcp.git
-cd diskscout-mcp
-npm install        # also builds the server
-npm test           # optional, runs the test suite
+claude mcp add --scope user diskscout -- npx -y https://github.com/ToxinNozaki/diskscout-mcp/releases/latest/download/diskscout-mcp.tgz
 ```
 
-Then register the server with your MCP client. Use the full path to `dist/src/index.js` from your clone.
-
-**Claude Desktop.** Edit `claude_desktop_config.json` (on Windows: `%APPDATA%\Claude\claude_desktop_config.json`) and restart the app:
+### Any other MCP client
 
 ```json
 {
   "mcpServers": {
     "diskscout": {
-      "command": "node",
-      "args": ["C:\\path\\to\\diskscout-mcp\\dist\\src\\index.js"]
+      "command": "npx",
+      "args": ["-y", "https://github.com/ToxinNozaki/diskscout-mcp/releases/latest/download/diskscout-mcp.tgz"]
     }
   }
 }
 ```
 
-**Claude Code:**
+If your client cannot start `npx` on Windows, use `"command": "cmd"` and put `"/c", "npx"` in front of the arguments.
+
+Then ask: *"Scan my C drive and tell me what is using the most space."*
+
+<details>
+<summary>Build it from source instead</summary>
 
 ```bash
-claude mcp add diskscout -- node C:\path\to\diskscout-mcp\dist\src\index.js
+git clone https://github.com/ToxinNozaki/diskscout-mcp.git
+cd diskscout-mcp
+npm install                # also builds the server
+npm prune --omit=dev       # optional, removes the build tools again
 ```
 
-**Any other client:** run `node dist/src/index.js`. The server speaks MCP over stdio.
+Point your client at `node` with the full path to `dist/src/index.js`.
 
-Then ask something like *"Scan my C drive and tell me what is using the most space."*
+</details>
+
+## What it does
+
+- **Scans fast.** See [Speed](#speed) for measurements.
+- **Shows what is big:** folders and files, with filters for type, age and size.
+- **Draws a map.** `create_report` saves a clickable treemap as one offline web page (picture below).
+- **Finds the usual suspects:** `node_modules` and other rebuildable folders, duplicate files, and any folder by name.
+- **Knows where junk lives:** temp files, browser caches, package caches, shader caches, crash dumps and more, each with a risk level.
+- **Tracks change.** Save a snapshot, scan again later, and see which folders grew.
+- **Knows about the cloud.** OneDrive files that are online only are counted separately, because they take no space on your disk.
+- **Remembers.** Scans survive a restart, and removed items disappear from the results without a rescan.
+- **Keeps itself up to date** with the releases here on GitHub.
+- **Is careful.** Every removal is a dry run first, protected folders are refused, and each real change is logged.
+
+It has <!-- tool-count:start -->16<!-- tool-count:end --> tools. Windows gets everything. On macOS and Linux the scanning tools work, the cleanup list is shorter, and there is no Recycle Bin support.
+
+![Report page with colored boxes, one per folder, sized by how much space they use](docs/report.png)
+
+*(Example data.)*
 
 ## Tools
 
@@ -85,6 +99,7 @@ Then ask something like *"Scan my C drive and tell me what is using the most spa
 | [`find_duplicates`](#find_duplicates) | Find duplicate files | No |
 | [`save_snapshot`](#save_snapshot) | Save a snapshot | No |
 | [`compare_snapshot`](#compare_snapshot) | Compare against a snapshot | No |
+| [`create_report`](#create_report) | Create a visual report | No |
 | [`recycle_bin_info`](#recycle_bin_info) | Recycle Bin size | No |
 | [`empty_recycle_bin`](#empty_recycle_bin) | Empty the Recycle Bin | Yes, dry run by default |
 | [`scan_status`](#scan_status) | Scan status | No |
@@ -97,14 +112,14 @@ No parameters.
 
 ### `scan_folder`
 
-Scan a folder or whole drive and remember the result so other tools answer instantly. Large drives can take a few minutes. The call waits up to wait_seconds, then reports progress. Call it again with the same path to keep waiting or to read the result. Read only.
+Scan a folder or whole drive and show what is biggest in it. The result is remembered, so the other tools answer instantly. A whole drive usually takes under a minute on an SSD. The call waits up to wait_seconds, then reports progress. Call it again with the same path to keep waiting. A scan from the last hour is reused. Read only.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `path` | string | required | Folder or drive to scan, for example C:\ or C:\Users\me\AppData. Use ~ for the home folder. |
 | `wait_seconds` | integer | `30` | How long to wait for the scan before returning progress. 0 starts the scan and returns immediately. |
-| `rescan` | boolean | `false` | Ignore saved results and scan again. |
-| `engine` | string | `"auto"` | Scan engine. auto picks the fastest one that works (robocopy on Windows). Use node to compare or if results look wrong. |
+| `rescan` | boolean | `false` | Scan again even if there is a recent result. |
+| `engine` | string | `"auto"` | auto picks the fastest engine that works. Use node to double check if results look wrong. |
 
 ### `top_folders`
 
@@ -157,7 +172,7 @@ Send specific files or folders to the Windows Recycle Bin. Windows only. System 
 
 ### `find_dev_artifacts`
 
-Find folders that projects can rebuild: node_modules, Python virtual environments and caches, Gradle, Next.js and similar build caches. Shows size, how long since each was touched and how to restore it. Needs a finished scan. Read only. To remove one, use move_to_recycle_bin.
+Find folders that projects can rebuild: node_modules, Python virtual environments and caches, Rust target folders, Gradle, Next.js and similar build caches. Folders that belong to installed programs are left out. Shows size, how long since each was touched and how to restore it. Needs a finished scan. Read only. To remove one, use move_to_recycle_bin.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -180,7 +195,7 @@ Find folders by name anywhere in a scanned path, with sizes. Names are case inse
 
 ### `find_duplicates`
 
-Find identical large files among the biggest files of a scan. Files are grouped by size, then compared by content hash, so this reads file contents. Needs a finished scan. Stops after about 40 seconds and says so. Read only. Review the groups before removing any copy.
+Find identical large files among the biggest files of a scan. Files are grouped by size, then compared by content hash, so this reads file contents. Needs a finished scan. Windows and program folders are left out, and online only cloud files are skipped so nothing gets downloaded. Stops after about 40 seconds and says so. Read only. Review the groups before removing any copy.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
@@ -206,6 +221,14 @@ Show which folders grew or shrank since a saved snapshot. Needs a fresh finished
 | `name` | string | optional | Snapshot name. Leave out to list snapshots. |
 | `min_change_mb` | number | `50` | Hide changes smaller than this many MB. |
 | `limit` | integer | `20` | Maximum rows per direction. |
+
+### `create_report`
+
+Turn a finished scan into a web page with a clickable map of what uses the space, plus the largest files. Saved in ~/.diskscout/reports as one offline HTML file that the user can open in any browser. It contains folder and file names, so tell the user to check it before sharing.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `path` | string | optional | Scanned folder to show. Defaults to the most recent scan. |
 
 ### `recycle_bin_info`
 
@@ -234,12 +257,18 @@ This section is generated from the code by `npm run docs`, so it always matches 
 
 ## Speed
 
-Windows is slow at opening files, because every open passes through antivirus and cloud sync filters. A scan that opens each file to read its size crawls at a few thousand files per second. diskscout-mcp has two engines:
+Measured on a Windows 11 PC with an NVMe SSD:
 
-- **robocopy** (default on Windows): runs Windows' built in `robocopy` in list only mode, which reads sizes straight from directory listings without opening anything. The scan is split into many folders and run in parallel. A self test runs first, and if robocopy is missing or its output does not look right, the scan falls back automatically.
-- **node**: a parallel scanner on a large thread pool. Used on macOS and Linux, and as the fallback on Windows. It is already several times faster than a naive one file at a time scan.
+| What was scanned | Version 0.2.0 | Version 0.3.0 |
+|---|---|---|
+| AppData, 891,000 files | 64 s, 519 MB memory | **13.5 s, 191 MB memory** |
+| Whole C: drive, 2.2 million files | not measured | **45 s** |
 
-Run `node scripts/bench.mjs <folder>` to compare both engines on your own machine. Both report the same sizes. Pass `engine: "node"` to `scan_folder` to compare or to force the standard engine. Every scan reports which engine it used and its files per second.
+Your numbers depend on your drive and antivirus. Compare the engines yourself with `npm test`, then `node scripts/bench.mjs <folder>`.
+
+On Windows a small helper ([`src/scan.cs`](src/scan.cs), about 170 readable lines) asks Windows for folder listings directly. The listings already contain sizes and dates, so no file is opened, and only totals are passed on. Windows PowerShell compiles it when a scan starts, so there is no extra program to trust or install. It only reads.
+
+Small folders, macOS and Linux use a parallel scanner in Node.js. The same scanner takes over if PowerShell is blocked on your computer, and the scan result says so.
 
 ## Safety model
 
@@ -249,66 +278,60 @@ Cleanup is where a tool like this can do harm, so the rules are strict and enfor
 |---|---|
 | Nothing changes without a deliberate second step | `move_to_recycle_bin` and `clear_cleanup_target` default to `dry_run: true`. |
 | System locations are untouchable | Drive roots, `Windows`, `Program Files`, `$Recycle.Bin`, `System Volume Information`, the user profile folder and the standard user folders (Documents, Desktop, Downloads, Pictures, Music, Videos, AppData) are refused. A folder that contains a protected folder is refused too. |
+| Tricks do not get around that | Paths are checked as written and again after Windows resolves them, so short names (`PROGRA~1`), device paths (`\\?\`) and links cannot hide a protected folder. |
 | No wildcards, no relative paths | Only exact absolute paths are accepted. |
 | Your files go to the Recycle Bin, not into the void | `move_to_recycle_bin` never deletes permanently. |
 | Permanent deletion is limited to regenerating caches | `clear_cleanup_target` only accepts ids from a built in list (temp folders, caches). It empties contents and keeps the folders. System files and the Downloads folder are never clearable. |
 | Links are never followed | Symlinks and junctions are skipped, so a cleanup cannot escape into somewhere else. |
 | Everything is logged | Real changes are appended to `~/.diskscout/actions.log` as JSON lines. |
 | Emptying the Recycle Bin is deliberate | `empty_recycle_bin` is permanent, so it defaults to a dry run and needs `dry_run: false`. |
-| File contents are read only for duplicates | Only `find_duplicates` opens files, to hash them. Everything else uses names, sizes and dates. |
+| File contents are read only for duplicates | Only `find_duplicates` opens files, to hash them. It skips online only cloud files, so nothing gets downloaded. |
 
 Two things worth knowing about the Recycle Bin: moving files there does not free space until it is emptied, and Windows may delete items larger than the bin's limit permanently. The dry run shows sizes first so you can judge.
 
-## How sizes are measured
+## Updates
 
-- Sizes are **logical file sizes** in 1024 steps, the same units Windows shows. They can differ a little from space on disk because of cluster rounding, compression and sparse files.
-- **OneDrive "online only" files** report their full size but take almost no space locally, so a OneDrive folder can look bigger than it is on disk.
-- Items the account cannot read (often protected system folders) are counted and listed as `unreadable_items`, and their size is not included. Run your MCP client as administrator if you need them.
-- Each scan keeps the <!-- top-files:start -->5000<!-- top-files:end --> largest files, which is why small file filters can return fewer rows than requested.
-- Scans are kept in memory for the life of the server and the six most recent are retained. Restarting the server clears them.
+diskscout updates itself, however you installed it. When it starts, and at most every 6 hours, it asks GitHub for the newest [release](https://github.com/ToxinNozaki/diskscout-mcp/releases). A newer one is downloaded in the background, test started, and used the next time your app starts diskscout. Your original install is not changed, and it takes over again if an update cannot start. Without internet nothing happens and everything keeps working.
 
-## Limitations
+This means that new code from this repository runs on your computer automatically. If you would rather update by hand, set the environment variable `DISKSCOUT_UPDATE=off`.
 
-- Cleanup targets are tuned for Windows. On macOS and Linux the scanning tools work fully, the target list is shorter, and there is no Recycle Bin support yet.
-- File contents are only read by `find_duplicates`, and nothing looks inside archives.
-- With the fast Windows engine, empty folders are not listed, so the folder count can be a little lower than with the standard engine. Sizes and file counts match.
-- It is a point in time scan. If files change while it runs, numbers are approximate.
+## What it stores
+
+Everything stays in `.diskscout` in your home folder. You can delete it at any time.
+
+| Folder or file | Contents |
+|---|---|
+| `scans` | The newest 6 scans, compressed, usable for 7 days. They contain folder and file names. Set the environment variable `DISKSCOUT_CACHE=off` to never save them. |
+| `snapshots`, `reports` | Only what you ask for. |
+| `app` | The newest 2 downloaded updates, about 0.5 MB each. |
+| `actions.log` | One line for every real change, including updates. |
+
+The answers your assistant gets include file and folder names, and those go to your AI provider like the rest of the chat.
+
+## Good to know
+
+- Sizes are the file sizes Windows shows. Space on disk can differ a little because of compression and rounding, and files with several hard links are counted once per link.
+- Folders your account cannot read are listed as unreadable and their size is missing. Run your MCP client as administrator if you need them.
+- Each scan keeps the <!-- top-files:start -->5000<!-- top-files:end --> largest files, so filters for small files can return fewer rows than you asked for.
+- Moving files to the Recycle Bin frees space only after you empty it.
 
 ## Development
 
 ```bash
 npm install
-npm run build        # compile TypeScript to dist/
-npm test             # build and run all tests
-npm run docs         # regenerate the tool reference in README.md and docs/index.html
-npm run docs:check   # fail if the generated docs are stale (CI runs this)
+npm test          # build, then run all tests
+npm run docs      # update the tool list in this file and on the website
 ```
 
-Layout:
+| File | Purpose |
+|---|---|
+| `src/scanner.ts`, `src/native.ts`, `src/scan.cs` | Scanning |
+| `src/store.ts` | Remembering scans |
+| `src/index.ts`, `src/update.ts`, `src/server.ts` | Starting and updating |
+| `src/tools.ts`, `src/extra-tools.ts`, `src/report.ts` | The tools |
+| `src/guard.ts`, `src/ops.ts`, `src/targets.ts` | What may be removed, and how |
 
-```
-src/scanner.ts   parallel scanner, scan registry
-src/guard.ts     protected path rules
-src/targets.ts   known cleanup locations and their risk levels
-src/ops.ts       Recycle Bin, clearing, audit log
-src/tools.ts     core tool definitions
-src/extra-tools.ts  analysis tools (duplicates, dev folders, snapshots, Recycle Bin)
-src/robocopy.ts  fast Windows scan engine
-src/shared.ts    helpers shared by the tool files
-src/index.ts     MCP server over stdio
-scripts/         docs generator
-docs/            GitHub Pages site
-test/            unit and end to end tests
-```
-
-When you add or change a tool, edit only `src/tools.ts` or `src/extra-tools.ts`, run `npm run docs`, and commit. The README and the site pick it up automatically. See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Roadmap
-
-- "Not opened in a year" report using access times
-- Optional HTML treemap report
-- Published npm package
-- Direct NTFS index reading for even faster scans (needs administrator rights)
+Pull requests are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). To uninstall, remove the extension or run `claude mcp remove diskscout`, then delete `.diskscout` from your home folder.
 
 ## License
 

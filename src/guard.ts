@@ -26,8 +26,6 @@ function windowsRules(env: GuardEnv) {
     `${sd}\\windows`,
     `${sd}\\program files`,
     `${sd}\\program files (x86)`,
-    `${sd}\\$recycle.bin`,
-    `${sd}\\system volume information`,
     `${sd}\\boot`,
     `${sd}\\recovery`,
     `${sd}\\efi`,
@@ -47,13 +45,13 @@ function windowsRules(env: GuardEnv) {
     `${home}\\appdata\\local`,
     `${home}\\appdata\\roaming`,
     `${home}\\appdata\\locallow`,
-    `${home}\\onedrive`,
+    ...["", "\\desktop", "\\documents", "\\pictures"].map((d) => `${home}\\onedrive${d}`),
     `${sd}\\pagefile.sys`,
     `${sd}\\hiberfil.sys`,
     `${sd}\\swapfile.sys`,
   ];
   // Specific places under a blocked tree that are fine to touch.
-  const exceptions = [`${sd}\\windows\\temp`, `${sd}\\windows\\softwaredistribution\\download`, `${sd}\\windows.old`];
+  const exceptions = [`${sd}\\windows\\temp`, `${sd}\\windows\\softwaredistribution\\download`, `${sd}\\windows\\minidump`];
   return { trees, exact, exceptions };
 }
 
@@ -72,11 +70,15 @@ export function checkPathAllowed(input: string, env: GuardEnv): GuardResult {
   if (!input || typeof input !== "string") return { ok: false, reason: "Empty path." };
   if (!pathMod.isAbsolute(input)) return { ok: false, reason: "Path must be absolute." };
   if (input.includes("\0")) return { ok: false, reason: "Invalid path." };
+  if (env.platform === "win32" && /^[\\/]{2}[?.][\\/]/.test(input)) return { ok: false, reason: "Device paths are not allowed. Pass a normal path." };
   if (/[*?]/.test(input)) return { ok: false, reason: "Wildcards are not allowed. Pass exact paths." };
 
   const p = norm(input, env.platform);
   const parsed = pathMod.parse(input);
   if (norm(parsed.root, env.platform) === p) return { ok: false, reason: "Refusing to touch a drive or filesystem root." };
+
+  // Every drive has these, not only the system drive.
+  if (env.platform === "win32" && /^[a-z]:\\(\$recycle\.bin|system volume information)(\\|$)/.test(p)) return { ok: false, reason: "Protected system location." };
 
   const rules = env.platform === "win32" ? windowsRules(env) : posixRules(env);
   const lower = (s: string) => (env.platform === "win32" ? s.toLowerCase() : s);

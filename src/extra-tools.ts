@@ -1,26 +1,14 @@
 import { createHash } from "node:crypto";
 import { createReadStream, promises as fs } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { formatBytes, mb, pct } from "./format.js";
-import { ScanJob, findNode, isWithin, type DirNode } from "./scanner.js";
-import { audit, runPowerShell } from "./ops.js";
-import { fail, noScanMessage, ok, registry, resolveInput, type ToolDef, type ToolResult } from "./shared.js";
-
-const IS_WIN = process.platform === "win32";
-
-function pickJob(p?: string): { job: ScanJob; abs: string } | ToolResult {
-  if (p) {
-    const abs = resolveInput(p);
-    const job = registry.findDone(abs);
-    return job ? { job, abs } : noScanMessage(abs);
-  }
-  const job = registry.latestDone();
-  return job ? { job, abs: job.root } : fail("No finished scan yet. Call scan_folder first.");
-}
-
-const isResult = (v: unknown): v is ToolResult => typeof v === "object" && v !== null && "content" in v;
+import { findNode, isOnlineOnly, isWithin, type DirNode, type Scan } from "./scanner.js";
+import { checkPathAllowed } from "./guard.js";
+import { guardEnv, runPowerShell } from "./ops.js";
+import { writeReport } from "./report.js";
+import { DAY_MS, IS_WIN, fail, ok, pick, resolveInput, type ToolDef } from "./shared.js";
+import { audit, dataDir, store } from "./store.js";
 
 interface FolderHit {
   path: string;
@@ -46,20 +34,15 @@ function nameMatcher(patterns: string[]): (name: string) => boolean {
   return (name) => regs.some((r) => r.test(name));
 }
 
-async function withModified(hits: FolderHit[], olderThanDays?: number) {
-  const now = Date.now();
+async function withAge(hits: FolderHit[], olderThanDays = 0) {
   const rows = await Promise.all(
     hits.map(async (h) => {
-      let mtime: number | undefined;
-      try {
-        mtime = (await fs.lstat(h.path)).mtimeMs;
-      } catch {
-        // Folder vanished since the scan.
-      }
-      return { ...h, mtime, days: mtime ? Math.floor((now - mtime) / 86400000) : undefined };
+      // Undefined when the folder vanished since the scan.
+      const mtime = await fs.lstat(h.path).then((st) => st.mtimeMs, () => undefined);
+      return { ...h, days: mtime === undefined ? undefined : Math.max(0, Math.floor((Date.now() - mtime) / DAY_MS)) };
     })
   );
-  return olderThanDays != null ? rows.filter((r) => r.days != null && r.days >= olderThanDays) : rows;
+  return rows.filter((r) => r.days !== undefined && r.days >= olderThanDays).sort((a, b) => b.node.size - a.node.size);
 }
 
 const DEV_ARTIFACTS: Record<string, string> = {
@@ -81,41 +64,50 @@ const DEV_ARTIFACTS: Record<string, string> = {
   Pods: "pod install",
   DerivedData: "rebuilt by Xcode",
   ".dart_tool": "flutter pub get",
+  target: "cargo build",
 };
 
-async function hashFile(file: string, bytes?: number): Promise<string> {
+/** Programs bring their own node_modules and break without it, so only folders of real projects count. */
+const APP_FOLDER = /^(appdata|program files.*|programdata|library|applications|\..+)$/i;
+/** These names are only build output when the project file is next to them. */
+const PROJECT_FILE: Record<string, string> = { node_modules: "package.json", target: "Cargo.toml" };
+
+async function isProjectOutput(folder: string, base: string): Promise<boolean> {
+  const parent = path.dirname(folder);
+  if (path.relative(base, parent).split(path.sep).some((part) => APP_FOLDER.test(part))) return false;
+  const needs = PROJECT_FILE[path.basename(folder).toLowerCase()];
+  return !needs || fs.access(path.join(parent, needs)).then(() => true, () => false);
+}
+
+/** Hash a whole file, or only its first and last 64 KB when `quick` is set. */
+async function hashFile(file: string, size: number, quick: boolean, signal: AbortSignal): Promise<string> {
   const hash = createHash("sha1");
-  const stream = createReadStream(file, bytes ? { start: 0, end: bytes - 1 } : undefined);
-  for await (const chunk of stream) hash.update(chunk as Buffer);
+  const parts = quick && size > 2 * EDGE ? [{ start: 0, end: EDGE - 1 }, { start: size - EDGE }] : [{}];
+  for (const part of parts) for await (const chunk of createReadStream(file, { ...part, signal, highWaterMark: 1 << 20 })) hash.update(chunk as Buffer);
   return hash.digest("hex");
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, deadline: number, fn: (i: T) => Promise<R>): Promise<Array<R | undefined>> {
-  const out: Array<R | undefined> = new Array(items.length);
+const EDGE = 64 * 1024;
+
+/** Split files into groups that share a key. Files without a key and groups of one are dropped. */
+async function regroup<T>(items: T[], key: (item: T) => Promise<string | undefined>): Promise<T[][]> {
+  const groups = new Map<string, T[]>();
   let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (next < items.length && Date.now() < deadline) {
-        const i = next++;
-        try {
-          out[i] = await fn(items[i]);
-        } catch {
-          out[i] = undefined;
-        }
-      }
-    })
-  );
-  return out;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const item = items[next++];
+      const k = await key(item).catch(() => undefined);
+      if (k !== undefined) groups.set(k, [...(groups.get(k) ?? []), item]);
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+  return [...groups.values()].filter((g) => g.length > 1);
 }
 
 // ---- snapshots
 
 const SNAPSHOT_DEPTH = 4;
 const SNAPSHOT_MIN_BYTES = mb(10);
-
-function snapshotDir(): string {
-  return path.join(os.homedir(), ".diskscout", "snapshots");
-}
 
 function collectFolders(root: DirNode): Map<string, number> {
   const out = new Map<string, number>();
@@ -162,7 +154,7 @@ export const extraTools: ToolDef[] = [
     name: "find_dev_artifacts",
     title: "Find developer build folders",
     description:
-      "Find folders that projects can rebuild: node_modules, Python virtual environments and caches, Gradle, Next.js and similar build caches. Shows size, how long since each was touched and how to restore it. Needs a finished scan. Read only. To remove one, use move_to_recycle_bin.",
+      "Find folders that projects can rebuild: node_modules, Python virtual environments and caches, Rust target folders, Gradle, Next.js and similar build caches. Folders that belong to installed programs are left out. Shows size, how long since each was touched and how to restore it. Needs a finished scan. Read only. To remove one, use move_to_recycle_bin.",
     inputSchema: {
       path: z.string().optional().describe("Limit to this folder. Defaults to the most recent scan."),
       min_size_mb: z.number().min(0).default(50).describe("Hide folders smaller than this many MB."),
@@ -172,19 +164,17 @@ export const extraTools: ToolDef[] = [
     readOnly: true,
     destructive: false,
     handler: async ({ path: p, min_size_mb, older_than_days, limit }) => {
-      const picked = pickJob(p);
-      if (isResult(picked)) return picked;
-      const base = findNode(picked.job, picked.abs);
-      if (!base) return fail(`${picked.abs} was not found in the scan of ${picked.job.root}.`);
+      const { abs, node: base, note } = await pick(p);
       const lookup = new Map(Object.entries(DEV_ARTIFACTS).map(([k, v]) => [k.toLowerCase(), v]));
-      const hits = searchFolders(base, picked.abs, (n) => lookup.has(n.toLowerCase())).filter((h) => h.node.size >= mb(min_size_mb));
-      const rows = (await withModified(hits, older_than_days)).sort((a, b) => b.node.size - a.node.size);
+      const hits = searchFolders(base, abs, (n) => lookup.has(n.toLowerCase())).filter((h) => h.node.size >= mb(min_size_mb));
+      const sure = await Promise.all(hits.map((h) => isProjectOutput(h.path, abs)));
+      const rows = await withAge(hits.filter((_, i) => sure[i]), older_than_days);
       const shown = rows.slice(0, limit).map((r) => ({ path: r.path, size_bytes: r.node.size, size: formatBytes(r.node.size), days_since_modified: r.days, restore_with: lookup.get(path.basename(r.path).toLowerCase()) }));
       const total = rows.reduce((s, r) => s + r.node.size, 0);
       const text = shown.length
-        ? shown.map((d) => `${d.size.padStart(9)}  ${String(d.days_since_modified ?? "?").padStart(4)}d  ${d.path}`).join("\n") + `\nTotal rebuildable: ${formatBytes(total)} in ${rows.length} folder(s).`
+        ? shown.map((d) => `${d.size.padStart(9)}  ${String(d.days_since_modified).padStart(4)}d  ${d.path}`).join("\n") + `\nTotal rebuildable: ${formatBytes(total)} in ${rows.length} folder(s).`
         : "No matching folders.";
-      return ok(text, { folders: shown, total_bytes: total, total: formatBytes(total), matches: rows.length });
+      return ok(text + note, { folders: shown, total_bytes: total, total: formatBytes(total), matches: rows.length });
     },
   },
   {
@@ -201,22 +191,19 @@ export const extraTools: ToolDef[] = [
     readOnly: true,
     destructive: false,
     handler: async ({ names, path: p, min_size_mb, older_than_days, limit }) => {
-      const picked = pickJob(p);
-      if (isResult(picked)) return picked;
-      const base = findNode(picked.job, picked.abs);
-      if (!base) return fail(`${picked.abs} was not found in the scan of ${picked.job.root}.`);
-      const hits = searchFolders(base, picked.abs, nameMatcher(names)).filter((h) => h.node.size >= mb(min_size_mb));
-      const rows = (await withModified(hits, older_than_days)).sort((a, b) => b.node.size - a.node.size).slice(0, limit);
+      const { abs, node: base, note } = await pick(p);
+      const hits = searchFolders(base, abs, nameMatcher(names)).filter((h) => h.node.size >= mb(min_size_mb));
+      const rows = (await withAge(hits, older_than_days)).slice(0, limit);
       const data = rows.map((r) => ({ path: r.path, size_bytes: r.node.size, size: formatBytes(r.node.size), files: r.node.files, days_since_modified: r.days }));
-      const text = data.length ? data.map((d) => `${d.size.padStart(9)}  ${String(d.days_since_modified ?? "?").padStart(4)}d  ${d.path}`).join("\n") : "No matching folders.";
-      return ok(text, { folders: data });
+      const text = data.length ? data.map((d) => `${d.size.padStart(9)}  ${String(d.days_since_modified).padStart(4)}d  ${d.path}`).join("\n") : "No matching folders.";
+      return ok(text + note, { folders: data });
     },
   },
   {
     name: "find_duplicates",
     title: "Find duplicate files",
     description:
-      "Find identical large files among the biggest files of a scan. Files are grouped by size, then compared by content hash, so this reads file contents. Needs a finished scan. Stops after about 40 seconds and says so. Read only. Review the groups before removing any copy.",
+      "Find identical large files among the biggest files of a scan. Files are grouped by size, then compared by content hash, so this reads file contents. Needs a finished scan. Windows and program folders are left out, and online only cloud files are skipped so nothing gets downloaded. Stops after about 40 seconds and says so. Read only. Review the groups before removing any copy.",
     inputSchema: {
       path: z.string().optional().describe("Limit to this folder. Defaults to the most recent scan."),
       min_size_mb: z.number().min(0).default(10).describe("Ignore files smaller than this many MB."),
@@ -225,48 +212,29 @@ export const extraTools: ToolDef[] = [
     readOnly: true,
     destructive: false,
     handler: async ({ path: p, min_size_mb, limit }) => {
-      const picked = pickJob(p);
-      if (isResult(picked)) return picked;
-      const deadline = Date.now() + 40000;
-      const minBytes = mb(min_size_mb);
-      const bySize = new Map<number, string[]>();
-      for (const f of picked.job.topFiles) {
-        if (f.size < minBytes || f.size === 0 || !isWithin(picked.abs, f.path)) continue;
-        const list = bySize.get(f.size);
-        if (list) list.push(f.path);
-        else bySize.set(f.size, [f.path]);
-      }
-      const sameSize = [...bySize.entries()].filter(([, files]) => files.length > 1);
-      const groups: Array<{ size: number; files: string[] }> = [];
-      let incomplete = false;
+      const { scan, abs, note } = await pick(p);
+      const signal = AbortSignal.timeout(40000);
+      let onlineOnly = 0;
+      const env = guardEnv();
+      const files = scan.topFiles.filter((f) => f.size > 0 && f.size >= mb(min_size_mb) && isWithin(abs, f.path) && checkPathAllowed(f.path, env).ok);
 
-      for (const [size, files] of sameSize) {
-        if (Date.now() >= deadline) {
-          incomplete = true;
-          break;
+      const sameSize = (await regroup(files, async (f) => String(f.size))).flat();
+      // Reading an online only file would download it, and hard links to one file waste nothing.
+      const seen = new Set<string>();
+      const onDisk = await regroup(sameSize, async (f) => {
+        const st = await fs.lstat(f.path, { bigint: true });
+        const id = `${st.dev}:${st.ino}`;
+        if (f.online || isOnlineOnly({ size: Number(st.size), blocks: Number(st.blocks) })) onlineOnly++;
+        else if (Number(st.size) === f.size && !seen.has(id)) {
+          seen.add(id);
+          return String(f.size);
         }
-        const quick = await mapLimit(files, 4, deadline, (f) => hashFile(f, 1024 * 1024));
-        const byQuick = new Map<string, string[]>();
-        files.forEach((f, i) => {
-          const h = quick[i];
-          if (!h) return;
-          byQuick.set(h, [...(byQuick.get(h) ?? []), f]);
-        });
-        for (const candidates of byQuick.values()) {
-          if (candidates.length < 2) continue;
-          const full = await mapLimit(candidates, 4, deadline, (f) => hashFile(f));
-          const byFull = new Map<string, string[]>();
-          candidates.forEach((f, i) => {
-            const h = full[i];
-            if (!h) {
-              incomplete = true;
-              return;
-            }
-            byFull.set(h, [...(byFull.get(h) ?? []), f]);
-          });
-          for (const same of byFull.values()) if (same.length > 1) groups.push({ size, files: same });
-        }
-      }
+        return undefined;
+      });
+      const alike = await regroup(onDisk.flat(), async (f) => `${f.size}:${await hashFile(f.path, f.size, true, signal)}`);
+      const identical = await regroup(alike.flat(), async (f) => `${f.size}:${await hashFile(f.path, f.size, false, signal)}`);
+      const incomplete = signal.aborted;
+      const groups = identical.map((g) => ({ size: g[0].size, files: g.map((f) => f.path).sort() }));
 
       groups.sort((a, b) => b.size * (b.files.length - 1) - a.size * (a.files.length - 1));
       const data = groups.slice(0, limit).map((g) => ({ size_bytes: g.size, size: formatBytes(g.size), copies: g.files.length, wasted_bytes: g.size * (g.files.length - 1), wasted: formatBytes(g.size * (g.files.length - 1)), files: g.files }));
@@ -274,7 +242,7 @@ export const extraTools: ToolDef[] = [
       const text = data.length
         ? data.map((d) => `${d.wasted.padStart(9)} wasted  ${d.copies} copies of ${d.size}\n${d.files.map((f) => "           " + f).join("\n")}`).join("\n") + `\nTotal wasted by duplicates: ${formatBytes(wastedTotal)}.`
         : "No duplicates found among the largest files.";
-      return ok(text + (incomplete ? "\nStopped early, results are incomplete. Narrow the path or raise min_size_mb." : ""), { groups: data, wasted_total_bytes: wastedTotal, incomplete });
+      return ok(text + (incomplete ? "\nStopped early, results are incomplete. Narrow the path or raise min_size_mb." : "") + (onlineOnly ? `\n${onlineOnly} online only file(s) were skipped, because comparing them would download them.` : "") + note, { online_only_skipped: onlineOnly, groups: data, wasted_total_bytes: wastedTotal, incomplete });
     },
   },
   {
@@ -289,19 +257,16 @@ export const extraTools: ToolDef[] = [
     readOnly: false,
     destructive: false,
     handler: async ({ path: p, name }) => {
-      const picked = pickJob(p);
-      if (isResult(picked)) return picked;
-      const node = findNode(picked.job, picked.abs);
-      if (!node) return fail(`${picked.abs} was not found in the scan.`);
+      const { abs, node } = await pick(p);
       const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
-      const finalName = safeName(name ?? `${picked.abs}-${stamp}`);
+      const finalName = safeName(name ?? `${abs}-${stamp}`);
       const folders = [...collectFolders(node).entries()].sort((a, b) => b[1] - a[1]).slice(0, 20000);
-      const snap: Snapshot = { name: finalName, root: picked.abs, createdAt: new Date().toISOString(), totalBytes: node.size, files: node.files, folders };
-      await fs.mkdir(snapshotDir(), { recursive: true });
-      const file = path.join(snapshotDir(), `${finalName}.json`);
+      const snap: Snapshot = { name: finalName, root: abs, createdAt: new Date().toISOString(), totalBytes: node.size, files: node.files, folders };
+      await fs.mkdir(dataDir("snapshots"), { recursive: true });
+      const file = dataDir("snapshots", `${finalName}.json`);
       await fs.writeFile(file, JSON.stringify(snap));
-      await audit({ action: "save_snapshot", name: finalName, root: picked.abs });
-      return ok(`Saved snapshot "${finalName}" of ${picked.abs}: ${formatBytes(node.size)}, ${folders.length} folders recorded. Scan again later and run compare_snapshot to see what changed.`, { name: finalName, file, folders: folders.length, total_bytes: node.size });
+      await audit({ action: "save_snapshot", name: finalName, root: abs });
+      return ok(`Saved snapshot "${finalName}" of ${abs}: ${formatBytes(node.size)}, ${folders.length} folders recorded. Scan again later and run compare_snapshot to see what changed.`, { name: finalName, file, folders: folders.length, total_bytes: node.size });
     },
   },
   {
@@ -319,30 +284,28 @@ export const extraTools: ToolDef[] = [
     handler: async ({ name, min_change_mb, limit }) => {
       let files: string[] = [];
       try {
-        files = (await fs.readdir(snapshotDir())).filter((f) => f.endsWith(".json"));
+        files = (await fs.readdir(dataDir("snapshots"))).filter((f) => f.endsWith(".json"));
       } catch {
         // No snapshots yet.
       }
       if (!name) {
         const list = await Promise.all(
           files.map(async (f) => {
-            const s = JSON.parse(await fs.readFile(path.join(snapshotDir(), f), "utf8")) as Snapshot;
+            const s = JSON.parse(await fs.readFile(dataDir("snapshots", f), "utf8")) as Snapshot;
             return { name: s.name, root: s.root, created: s.createdAt, total: formatBytes(s.totalBytes) };
           })
         );
         return ok(list.length ? list.map((l) => `${l.name}  ${l.root}  ${l.total}  ${l.created.slice(0, 16)}`).join("\n") : "No snapshots saved yet. Use save_snapshot after a scan.", { snapshots: list });
       }
-      const file = path.join(snapshotDir(), `${safeName(name)}.json`);
+      const file = dataDir("snapshots", `${safeName(name)}.json`);
       let snap: Snapshot;
       try {
         snap = JSON.parse(await fs.readFile(file, "utf8")) as Snapshot;
       } catch {
         return fail(`No snapshot named "${name}". Call compare_snapshot without a name to list them.`);
       }
-      const job = registry.findDone(snap.root);
-      if (!job) return fail(`Scan ${snap.root} first so there is something to compare. Use scan_folder with rescan true for fresh numbers.`);
-      const node = findNode(job, snap.root);
-      if (!node) return fail(`${snap.root} was not found in the current scan.`);
+      const { scan, node, note } = await pick(snap.root);
+      if ((scan.finishedAt ?? 0) <= Date.parse(snap.createdAt)) return fail(`Nothing newer to compare with. Run scan_folder on ${snap.root} with rescan true first.`);
       const before = new Map(snap.folders);
       const after = collectFolders(node);
       const minBytes = mb(min_change_mb);
@@ -358,7 +321,23 @@ export const extraTools: ToolDef[] = [
       const totalDelta = node.size - snap.totalBytes;
       const line = (d: ReturnType<typeof fmt>) => `${d.change.padStart(10)}  ${d.before} to ${d.after}  ${d.path}`;
       const text = `${snap.root} since ${snap.createdAt.slice(0, 16)}: ${formatBytes(snap.totalBytes)} to ${formatBytes(node.size)} (${totalDelta >= 0 ? "+" : "-"}${formatBytes(Math.abs(totalDelta))}).\nGrew:\n${grew.map(line).join("\n") || "  nothing"}\nShrank:\n${shrank.map(line).join("\n") || "  nothing"}`;
-      return ok(text, { total_change_bytes: totalDelta, grew, shrank, percent_change: pct(totalDelta, snap.totalBytes) });
+      return ok(text + note, { total_change_bytes: totalDelta, grew, shrank, percent_change: pct(totalDelta, snap.totalBytes) });
+    },
+  },
+  {
+    name: "create_report",
+    title: "Create a visual report",
+    description:
+      "Turn a finished scan into a web page with a clickable map of what uses the space, plus the largest files. Saved in ~/.diskscout/reports as one offline HTML file that the user can open in any browser. It contains folder and file names, so tell the user to check it before sharing.",
+    inputSchema: {
+      path: z.string().optional().describe("Scanned folder to show. Defaults to the most recent scan."),
+    },
+    readOnly: false,
+    destructive: false,
+    handler: async ({ path: p }) => {
+      const { scan, abs, node, note } = await pick(p);
+      const file = await writeReport(scan, abs, node);
+      return ok(`Saved a visual report of ${abs} (${formatBytes(node.size)}): ${file}${note}`, { file, total_bytes: node.size });
     },
   },
   {
@@ -407,23 +386,16 @@ export const extraTools: ToolDef[] = [
       let cancelled = "";
       if (cancel_path) {
         const abs = resolveInput(cancel_path);
-        const running = registry.list().find((j) => j.status === "running" && j.root.toLowerCase() === abs.toLowerCase());
+        const running = store.jobs.find((j) => j.root.toLowerCase() === abs.toLowerCase());
         if (!running) return fail(`No running scan for ${abs}.`);
         running.cancel();
         cancelled = `Cancelled the scan of ${running.root}.\n`;
       }
-      const jobs = registry.list().map((j) => ({
-        scan_id: j.id,
-        root: j.root,
-        status: j.status,
-        engine: j.engineUsed,
-        files: j.filesSeen,
-        size: formatBytes(j.bytesSeen),
-        seconds: Math.round(j.durationMs / 100) / 10,
-        files_per_second: j.filesPerSecond,
-        age_minutes: Math.round((Date.now() - (j.finishedAt ?? Date.now())) / 60000),
-      }));
-      const text = jobs.length ? jobs.map((j) => `${j.status.padEnd(9)} ${j.root}  ${j.files.toLocaleString()} files, ${j.size}, ${j.seconds}s, ${j.files_per_second.toLocaleString()}/s (${j.engine})`).join("\n") : "No scans in memory.";
+      const row = (j: Scan, status: string, files: number, bytes: number) => ({
+        root: j.root, status, engine: j.engine, files, size: formatBytes(bytes), seconds: Math.round(j.durationMs / 100) / 10, age_minutes: Math.round((Date.now() - (j.finishedAt ?? Date.now())) / 60000),
+      });
+      const jobs = [...store.jobs.map((j) => row(j, j.cancelled ? "cancelled" : "running", j.filesSeen, j.bytesSeen)), ...store.finished().map((s) => row(s, "done", s.tree.files, s.tree.size))];
+      const text = jobs.length ? jobs.map((j) => `${j.status.padEnd(9)}  ${j.root}  ${j.files.toLocaleString()} files, ${j.size}, ${j.seconds}s (${j.engine})`).join("\n") : "No scans in memory.";
       return ok(cancelled + text, { scans: jobs });
     },
   },
